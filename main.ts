@@ -308,6 +308,11 @@ let bestSeq = null;
 
 const p1Path = new Int8Array(32);
 const p2Path = new Int8Array(32);
+const orderM = new Int8Array(24 * 18);
+const orderH = new Uint8Array(24 * 18);
+const orderT = new Int16Array(24 * 18);
+const orderF = new Int16Array(24 * 18);
+const orderS = new Int16Array(24 * 18);
 
 function h1At(tw, fl, sl) {
   const a = pruneTS[tw * 495 + sl], b = pruneFS[fl * 495 + sl];
@@ -459,17 +464,19 @@ function optimalSearch(cube, maxDepth) {
 const NODE_BUDGET = 3000000;
 
 mkdirSync(OUTPUT, { recursive: true });
-for (const id of readdirSync(INPUT).sort()) {
-  let text;
-  try { text = readFileSync(join(INPUT, id, 'cube.txt'), 'utf8'); } catch { continue; }
-  const cube = fromFacelets(text.trim());
-  if (!cube) continue;
+function invertSeq(seq) {
+  const out = [];
+  for (let i = seq.length - 1; i >= 0; i--) { const m = seq[i]; out.push(m - (m % 3) + (2 - (m % 3))); }
+  return out;
+}
+
+/** Solves one cube view with a node budget; returns the best move list found. */
+function solveCube(cube, budget) {  const tw0 = twistOf(cube.co), fl0 = flipOf(cube.eo), sl0 = sliceOf(cube.ep);
 
   // 1. A two-phase answer first, so every cube is answered no matter what.
   nodes = 0;
   budgetHit = false;
   nodeLimit = 1e9;
-  const tw0 = twistOf(cube.co), fl0 = flipOf(cube.eo), sl0 = sliceOf(cube.ep);
   let best = null;
   {
     const seq = p1First(tw0, fl0, sl0, h1At(tw0, fl0, sl0), 400000);
@@ -480,21 +487,22 @@ for (const id of readdirSync(INPUT).sort()) {
     }
   }
   if (!best) {
-    // Last resort: grow the phase-2 cap until a full search fits.
+    // Last resort: grow the caps until a full search fits.
     for (let cap = 2000000; !best && cap <= 32000000; cap *= 4) {
       const seq = p1First(tw0, fl0, sl0, h1At(tw0, fl0, sl0), cap) ?? [];
       const c2 = applySeq(cube, seq);
       const p2 = p2search(permEncode(c2.cp), permEncode(c2.ep.slice(0, 8)), permEncode(c2.ep.slice(8)), 30, cap);
       if (p2) best = seq.concat(p2);
     }
-    if (!best) best = [];
+    if (!best) return null;
   }
 
   // 2. Spend the node budget improving the answer: enumerate phase-1 solutions
   //    by depth and solve phase 2 under the current best bound.
+  const fallback = best;
   nodes = 0;
   budgetHit = false;
-  nodeLimit = NODE_BUDGET;
+  nodeLimit = budget;
   bestLen = best.length;
   bestSeq = best;
   const visit = (depth) => {
@@ -522,12 +530,26 @@ for (const id of readdirSync(INPUT).sort()) {
       if (budgetHit) return;
     }
   };
-  for (let d = h1At(tw0, fl0, sl0); d <= 13 && !budgetHit; d++) {
+  for (let d = h1At(tw0, fl0, sl0); d <= 14 && !budgetHit; d++) {
     if (d >= bestLen) break;
     dfs1(tw0, fl0, sl0, d, -1, 0);
   }
-  best = bestSeq;
+  return bestSeq ?? fallback;
+}
+
+for (const id of readdirSync(INPUT).sort()) {
+  let text;
+  try { text = readFileSync(join(INPUT, id, 'cube.txt'), 'utf8'); } catch { continue; }
+  const cube = fromFacelets(text.trim());
+  if (!cube) continue;
+
+  // Half the budget on the cube, half on its inverse: whichever view the
+  // search likes better wins.
+  const own = solveCube(cube, NODE_BUDGET / 2);
+  const other = solveCube(inverseCube(cube), NODE_BUDGET / 2);
+  const flipped = other ? invertSeq(other) : null;
+  const answer = !own || (flipped && flipped.length < own.length) ? flipped : own;
 
   mkdirSync(join(OUTPUT, id), { recursive: true });
-  writeFileSync(join(OUTPUT, id, 'solution.txt'), best.map(moveName).join(' ') + '\n');
+  writeFileSync(join(OUTPUT, id, 'solution.txt'), (answer ?? []).map(moveName).join(' ') + '\n');
 }
